@@ -143,48 +143,107 @@
 
   // ---------------------------------------------------------------- height field
   var flatZones = [];
-  buildings.forEach(function (b) { flatZones.push({ x: b.x, z: b.z, w: b.w + 3, d: b.d + 3, r: 2.2 }); });
-  cobbleRects.forEach(function (r) { flatZones.push({ x: r.x, z: r.z, w: r.w, d: r.d, r: 3.0 }); });
-  tarpCamps.forEach(function (t) { flatZones.push({ x: t.x, z: t.z, w: t.w, d: t.d, r: 2.5 }); });
+  buildings.forEach(function (b) { flatZones.push({ x: b.x, z: b.z, w: b.w + 3, d: b.d + 3, r: 4.2 }); });
+  cobbleRects.forEach(function (r) { flatZones.push({ x: r.x, z: r.z, w: r.w, d: r.d, r: 5.0 }); });
+  tarpCamps.forEach(function (t) { flatZones.push({ x: t.x, z: t.z, w: t.w, d: t.d, r: 3.4 }); });
+
+  function ridged(x, z, oct) {
+    var s = 0, amp = 0.5, f = 1, tot = 0;
+    for (var i = 0; i < oct; i++) {
+      var n = 1 - Math.abs(vnoise(x * f, z * f) * 2 - 1);
+      s += amp * n * n; tot += amp; amp *= 0.5; f *= 2.07;
+    }
+    return s / tot;
+  }
+
+  // nearest point on any road centreline: { d, px, pz, w }
+  function nearestRoad(x, z) {
+    var best = { d: 1e9, px: 0, pz: 0, w: 7 };
+    for (var i = 0; i < roads.length; i++) {
+      var pts = roads[i].pts;
+      for (var j = 0; j < pts.length - 1; j++) {
+        var ax = pts[j][0], az = pts[j][1], bx = pts[j + 1][0], bz = pts[j + 1][1];
+        var dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz;
+        var t = l2 > 0 ? ((x - ax) * dx + (z - az) * dz) / l2 : 0;
+        t = Math.max(0, Math.min(1, t));
+        var px = ax + dx * t, pz = az + dz * t;
+        var d = Math.hypot(x - px, z - pz);
+        if (d < best.d) best = { d: d, px: px, pz: pz, w: roads[i].w };
+      }
+    }
+    return best;
+  }
+  WORLD.nearestRoad = nearestRoad;
+
+  var EDGE_START = 37.0;   // where the rim mountains start to climb
 
   function baseHeight(x, z) {
-    var h = 1.35 * (fbm(x * 0.022 + 11.3, z * 0.022 + 4.7, 3) - 0.5) * 2;
-    h += 0.22 * (fbm(x * 0.062 + 3.1, z * 0.062 + 8.2, 2) - 0.5);
-    // dunes in the north-east
+    // broad rolling hills
+    var h = 5.2 * (fbm(x * 0.017 + 11.3, z * 0.017 + 4.7, 4) - 0.5) * 2.0;
+    // ridges running across the map
+    h += 3.4 * (ridged(x * 0.026 + 3.1, z * 0.026 + 8.2, 3) - 0.42);
+    // fine surface detail
+    h += 0.6 * (fbm(x * 0.085, z * 0.085, 2) - 0.5);
+
+    // valley carved along the road corridor
+    var nr = nearestRoad(x, z);
+    if (nr.d < 34) {
+      var vt = Math.max(0, 1 - nr.d / 34);
+      h -= 7.0 * smooth(vt);
+    }
+
+    // dunes in the sand zones
     for (var i = 0; i < sandZones.length; i++) {
       var s = sandZones[i];
       var d = Math.hypot(x - s.x, z - s.z) / s.r;
       if (d < 1.35) {
         var k = Math.max(0, 1 - d * d);
         var ripple = 0.5 + 0.5 * Math.sin((x * 0.30 + z * 0.17) + fbm(x * 0.04, z * 0.04, 2) * 5);
-        h += k * (2.6 + 1.1 * ripple) * 0.85;
+        h += k * (1.5 + 0.9 * ripple);
       }
     }
-    // edge ridge: low berm at the map border
+
+    // rim mountains: they rise past the play area and hide the map boundary
     var edge = Math.max(Math.abs(x), Math.abs(z));
-    if (edge > HALF - 5.0) h += (edge - (HALF - 5.0)) * 0.55;
+    if (edge > EDGE_START) {
+      var t = smooth(Math.min(1, (edge - EDGE_START) / 30.0));
+      var rg = ridged(x * 0.030 + 5.5, z * 0.030 + 1.7, 4);
+      var rg2 = ridged(x * 0.075 + 9.1, z * 0.075 + 2.3, 3);
+      h += t * t * (10.0 + 26.0 * rg + 6.0 * rg2);
+    }
     return h;
   }
+  WORLD.baseHeight = baseHeight;
+
+  // terrain with the road corridor graded to follow its own centreline
+  function graded(x, z) {
+    var h = baseHeight(x, z);
+    var nr = nearestRoad(x, z);
+    var half = nr.w * 0.5, shoulder = 7.5;
+    if (nr.d < half + shoulder) {
+      var centreH = baseHeight(nr.px, nr.pz);
+      var t = smooth(Math.min(1, Math.max(0, (half + shoulder - nr.d) / shoulder)));
+      // the corridor fades out at the map edge so it does not cut the rim mountains open
+      t *= 1.0 - smooth(Math.min(1, Math.max(0, (Math.max(Math.abs(x), Math.abs(z)) - 43.0) / 9.0)));
+      h = h * (1 - t) + centreH * t;
+    }
+    return h;
+  }
+  WORLD.graded = graded;
 
   var heightCache = {};
   function heightAt(x, z) {
     var key = (x * 4 | 0) + ':' + (z * 4 | 0);
     if (heightCache[key] !== undefined) return heightCache[key];
-    var h = baseHeight(x, z);
-    // flatten under roads
-    var dr = WORLD.distToRoad(x, z);
-    if (dr < 10) {
-      var t = smooth(Math.min(1, Math.max(0, (10 - dr) / 7)));
-      h = h * (1 - t * 0.92) + (0.35 + baseHeight(x * 0.35, z * 0.35) * 0.18) * (t * 0.92);
-    }
-    // flatten under buildings / plazas
+    var h = graded(x, z);
+    // level pads under buildings, plazas and camps
     for (var i = 0; i < flatZones.length; i++) {
       var f = flatZones[i];
       var dx = Math.abs(x - f.x) - f.w / 2, dz = Math.abs(z - f.z) - f.d / 2;
       var d2 = Math.max(dx, dz);
       if (d2 < f.r) {
         var tt = smooth(Math.min(1, Math.max(0, (f.r - d2) / f.r)));
-        var target = baseHeight(f.x, f.z) * 0.4 + 0.35;
+        var target = graded(f.x, f.z);
         h = h * (1 - tt) + target * tt;
       }
     }
@@ -302,15 +361,15 @@
 
   // ---------------------------------------------------------------- terrain mesh
   WORLD.buildTerrain = function (maskTex, aoTex, tex) {
-    var SEG = 128, verts = SEG + 1;
+    var THALF = 74, SEG = 176, verts = SEG + 1;
     var pos = new Float32Array(verts * verts * 3);
     var nor = new Float32Array(verts * verts * 3);
     var uv = new Float32Array(verts * verts * 2);
     var idx = [];
-    var step = SIZE / SEG, p = 0, q = 0, w = 0;
+    var step = (THALF * 2) / SEG, p = 0, q = 0, w = 0;
     for (var iz = 0; iz < verts; iz++) {
       for (var ix = 0; ix < verts; ix++) {
-        var x = -HALF + ix * step, z = -HALF + iz * step;
+        var x = -THALF + ix * step, z = -THALF + iz * step;
         var y = heightAt(x, z);
         pos[p++] = x; pos[p++] = y; pos[p++] = z;
         var e = 0.45;
@@ -338,6 +397,7 @@
       uniforms: {
         tGrass: { value: tex.grass }, tSand: { value: tex.sand },
         tRoad: { value: tex.asphalt }, tCobble: { value: tex.cobble },
+        tRock: { value: tex.rock },
         tMask: { value: maskTex },
         tAO: { value: aoTex },
         uSun: { value: new THREE.Vector3(0.42, 0.78, 0.46).normalize() },
@@ -357,13 +417,14 @@
         '}'
       ].join('\n'),
       fragmentShader: [
-        'uniform sampler2D tGrass,tSand,tRoad,tCobble,tMask,tAO;',
+        'uniform sampler2D tGrass,tSand,tRoad,tCobble,tRock,tMask,tAO;',
         'uniform vec3 uSun,uSunCol,uSkyCol,uGndCol,uFogCol;',
         'uniform float uFogNear,uFogFar;',
         'varying vec3 vW; varying vec3 vN; varying float vDist;',
         'void main(){',
         '  vec2 muv = (vW.xz + 50.0) / 100.0;',
-        '  vec4 m = texture2D(tMask, muv);',
+        '  float inside = 1.0 - smoothstep(46.0, 58.0, max(abs(vW.x), abs(vW.z)));',
+        '  vec4 m = mix(vec4(1.0,0.0,0.0,0.0), texture2D(tMask, clamp(muv,0.0,1.0)), inside);',
         '  float wG = m.r, wS = m.g, wR = m.b;',
         '  float wC = max(0.0, 1.0 - (wG + wS + wR));',
         '  float tot = wG + wS + wR + wC + 0.0001;',
@@ -374,6 +435,11 @@
         '  vec3 cR = texture2D(tRoad, uvA * 2.2).rgb * (0.88 + 0.24 * texture2D(tRoad, uvB * 1.1).r);',
         '  vec3 cC = texture2D(tCobble, uvA * 4.0).rgb;',
         '  vec3 col = (cG * wG + cS * wS + cR * wR + cC * wC) / tot;',
+        '  vec3 n0 = normalize(vN);',
+        '  float slope = 1.0 - clamp(n0.y, 0.0, 1.0);',
+        '  float wRock = smoothstep(0.16, 0.46, slope);',
+        '  vec3 cK = texture2D(tRock, vW.xz * 0.16).rgb * (0.80 + 0.35 * texture2D(tRock, vW.xz * 0.05).g);',
+        '  col = mix(col, cK, wRock * 0.92);',
         '  float macro = texture2D(tGrass, vW.xz * 0.011).r;',
         '  col *= 0.82 + 0.36 * macro;',
         '  float ao = texture2D(tAO, muv).r;',
@@ -579,21 +645,7 @@
       }
     });
 
-    // ---------------------------------------------------------- road paint
-    W.roads.forEach(function (rd) {
-      for (var i = 0; i < rd.pts.length - 1; i++) {
-        var a = rd.pts[i], b2 = rd.pts[i + 1];
-        var dx = b2[0] - a[0], dz = b2[1] - a[1];
-        var len = Math.hypot(dx, dz), ang = Math.atan2(dz, dx);
-        var n = Math.floor(len / 6);
-        for (var k = 0; k < n; k++) {
-          var t0 = (k + 0.25) / n;
-          var px = a[0] + dx * t0, pz = a[1] + dz * t0;
-          var y = W.heightAt(px, pz) + 0.02;
-          addBox(B.paint, px, y, pz, 2.2, 0.02, 0.16, -ang, 1.0);
-        }
-      }
-    });
+    // (lane markings come from the asphalt texture itself)
 
     // ---------------------------------------------------------- containers
     W.containers.forEach(function (c) {
@@ -724,21 +776,7 @@
       shadows.push(addShadow(r[0], r[1], s * 2.2, s * 2.2, 0.5));
     });
 
-    // ---------------------------------------------------------- perimeter barriers
-    for (var side = 0; side < 4; side++) {
-      for (var i = 0; i < 13; i++) {
-        var t3 = -W.HALF + 3 + i * 7.6;
-
-        var bx, bz;
-        if (side === 0) { bx = t3; bz = -W.HALF + 1.2; }
-        else if (side === 1) { bx = t3; bz = W.HALF - 1.2; }
-        else if (side === 2) { bx = -W.HALF + 1.2; bz = t3; }
-        else { bx = W.HALF - 1.2; bz = t3; }
-        var by2 = W.heightAt(bx, bz);
-        addBox(B.concrete, bx, by2 + 0.40, bz, 2.4, 0.8, 0.42, side < 2 ? 0 : Math.PI / 2, T.concrete);
-        addCollider(bx, bz, side < 2 ? 2.6 : 0.5, side < 2 ? 0.5 : 2.6, 0);
-      }
-    }
+    // (perimeter barriers removed: the rim mountains close the map now)
 
     // ---------------------------------------------------------- materials + meshes
     var texMap = {
@@ -1167,7 +1205,8 @@
     crate: 'prop_wood_crate.jpg',
     container: 'prop_container.jpg',
     camo: 'prop_camo.jpg',
-    concrete: 'surface_reinforced_concrete.jpg'
+    concrete: 'surface_reinforced_concrete.jpg',
+    rock: 'rock_gray.jpg'
   };
 
   function init() {
@@ -1308,9 +1347,10 @@
     var cam = camera;
     var tgt = new THREE.Vector3(0, 0, 0);
     var pos = new THREE.Vector3(0, 60, 0);
-    if (kind === 'top') { pos.set(0.1, 118, 0.1); tgt.set(0, 0, 0); cam.fov = 52; }
-    else if (kind === 'aerial') { pos.set(-58, 42, -46); tgt.set(2, 0, 4); cam.fov = 60; }
-    else if (kind === 'aerial2') { pos.set(52, 38, 46); tgt.set(-4, 0, 6); cam.fov = 60; }
+    if (kind === 'top') { pos.set(0.1, 150, 0.1); tgt.set(0, 0, 0); cam.fov = 52; }
+    else if (kind === 'aerial') { pos.set(-64, 62, -52); tgt.set(2, 4, 4); cam.fov = 58; }
+    else if (kind === 'aerial2') { pos.set(58, 56, 52); tgt.set(-4, 4, 6); cam.fov = 58; }
+    else if (kind === 'hillside') { pos.set(-34, 0, 26); tgt.set(6, 0, -2); cam.fov = 70; }
     else if (kind === 'plaza') { pos.set(-24, 2.4, -1); tgt.set(-8, 1.6, 12); cam.fov = 74; }
     else if (kind === 'street') { pos.set(-42, 2.2, -22); tgt.set(-10, 1.2, -10); cam.fov = 74; }
     else if (kind === 'containers') { pos.set(-2, 2.6, -9); tgt.set(12, 1.4, 3); cam.fov = 74; }
@@ -1318,6 +1358,11 @@
     else if (kind === 'camp') { pos.set(-40, 2.2, 3); tgt.set(-30, 1.6, -5); cam.fov = 74; }
     else if (kind === 'interior') { pos.set(-16, 2.0, 4.2); tgt.set(-16, 1.4, -2); cam.fov = 80; }
     else if (kind === 'warehouse') { pos.set(6, 2.2, 16); tgt.set(18, 1.6, 21); cam.fov = 74; }
+    var GROUND = ['plaza', 'street', 'containers', 'bunker', 'camp', 'interior', 'warehouse', 'hillside'];
+    if (GROUND.indexOf(kind) >= 0) {
+      pos.y = W.heightAt(pos.x, pos.z) + 1.7;
+      tgt.y = W.heightAt(tgt.x, tgt.z) + 1.5;
+    }
     cam.position.copy(pos);
     cam.lookAt(tgt);
     document.getElementById('hud').classList.remove('on');
