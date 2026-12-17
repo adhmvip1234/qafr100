@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#1b1a17">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>QAFR 100 — ماب ١٠٠×١٠٠</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<style>
+  :root{ --cream:#efe7d6; --red:#c8352a; --ink:#14130f; }
+  *{ box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body{ margin:0; padding:0; height:100%; overflow:hidden; background:#0d0c0a;
+    font-family:"Segoe UI",system-ui,-apple-system,"Noto Kufi Arabic",Tahoma,sans-serif;
+    color:var(--cream); user-select:none; -webkit-user-select:none; touch-action:none; }
+  #app{ position:fixed; inset:0; }
+  canvas#c{ display:block; width:100%; height:100%; }
+
+  /* ---------- loading ---------- */
+  #loader{ position:fixed; inset:0; z-index:60; background:#14130f; display:flex;
+    flex-direction:column; align-items:center; justify-content:center; gap:18px; transition:opacity .5s; }
+  #loader.gone{ opacity:0; pointer-events:none; }
+  #loader .mark{ width:104px; height:104px; }
+  #loader .bar{ width:min(58vw,260px); height:4px; background:#2b2823; border-radius:3px; overflow:hidden; }
+  #loader .bar i{ display:block; height:100%; width:0%; background:var(--red); transition:width .25s; }
+  #loader .txt{ font-size:13px; letter-spacing:.16em; color:#8d8778; }
+
+  /* ---------- start screen ---------- */
+  #start{ position:fixed; inset:0; z-index:50; display:flex; flex-direction:column;
+    align-items:center; justify-content:center; gap:14px; padding:22px;
+    background:radial-gradient(120% 90% at 50% 0%,#241f18 0%,#100f0c 70%); text-align:center; }
+  #start.hidden{ display:none; }
+  #start h1{ font-size:clamp(30px,9vw,58px); margin:0; letter-spacing:.06em; font-weight:800; }
+  #start h1 span{ color:var(--red); }
+  #start .sub{ color:#9b9484; font-size:14px; letter-spacing:.14em; margin-top:-4px; }
+  #start .facts{ display:flex; gap:8px; flex-wrap:wrap; justify-content:center; margin-top:6px; }
+  #start .facts b{ font-weight:600; font-size:12px; color:#b9b2a1; background:#211e19;
+    border:1px solid #322d25; padding:5px 10px; border-radius:20px; }
+  .btn{ font:inherit; font-weight:700; border:0; border-radius:12px; padding:14px 34px;
+    background:var(--red); color:#fff; font-size:17px; letter-spacing:.04em; cursor:pointer;
+    box-shadow:0 8px 24px rgba(200,53,42,.28); }
+  .btn:active{ transform:translateY(1px); }
+  #start .keys{ font-size:12px; color:#6f6a5e; line-height:1.9; margin-top:4px; }
+
+  /* ---------- hud ---------- */
+  #hud{ position:fixed; inset:0; z-index:20; pointer-events:none; opacity:0; transition:opacity .4s; }
+  #hud.on{ opacity:1; }
+  #compass{ position:absolute; top:calc(8px + env(safe-area-inset-top)); left:50%; transform:translateX(-50%);
+    width:min(64vw,320px); height:26px; overflow:hidden;
+    -webkit-mask-image:linear-gradient(90deg,transparent,#000 18%,#000 82%,transparent);
+            mask-image:linear-gradient(90deg,transparent,#000 18%,#000 82%,transparent); }
+  #compass .strip{ position:absolute; top:0; left:0; height:100%; display:flex; align-items:center;
+    font-size:12px; font-weight:700; letter-spacing:.1em; color:#e8e1d0; white-space:nowrap; }
+  #compass .strip i{ display:inline-block; width:40px; text-align:center; font-style:normal; color:#a49c8b; }
+  #compass .strip i.card{ color:#fff; font-size:13px; }
+  #compass .mid{ position:absolute; left:50%; top:0; width:2px; height:100%; background:var(--red);
+    transform:translateX(-1px); box-shadow:0 0 8px rgba(200,53,42,.8); }
+
+  #mapwrap{ position:absolute; top:calc(10px + env(safe-area-inset-top)); right:calc(10px + env(safe-area-inset-right));
+    width:104px; height:104px; border:1px solid #4a443a; border-radius:8px; overflow:hidden;
+    background:#1b1916; box-shadow:0 6px 18px rgba(0,0,0,.45); }
+  #minimap{ width:100%; height:100%; display:block; }
+  #coords{ position:absolute; bottom:calc(8px + env(safe-area-inset-bottom)); left:50%; transform:translateX(-50%);
+    font-size:11px; letter-spacing:.1em; color:#c9c2b1; background:rgba(18,17,14,.55);
+    padding:4px 10px; border-radius:20px; font-variant-numeric:tabular-nums; }
+  #fps{ position:absolute; bottom:calc(8px + env(safe-area-inset-bottom)); right:calc(10px + env(safe-area-inset-right));
+    font-size:10px; color:#6d675b; font-variant-numeric:tabular-nums; }
+  #cross{ position:absolute; left:50%; top:50%; width:20px; height:20px; margin:-10px 0 0 -10px; }
+  #cross:before,#cross:after{ content:""; position:absolute; background:rgba(240,235,220,.82); }
+  #cross:before{ left:9px; top:2px; width:2px; height:16px; }
+  #cross:after{ top:9px; left:2px; height:2px; width:16px; }
+
+  /* touch controls */
+  #stick{ position:absolute; left:calc(16px + env(safe-area-inset-left)); bottom:calc(16px + env(safe-area-inset-bottom));
+    width:124px; height:124px; border-radius:50%; border:1.5px solid rgba(239,231,214,.22);
+    background:rgba(20,19,15,.28); pointer-events:auto; touch-action:none; }
+  #stick .knob{ position:absolute; left:50%; top:50%; width:52px; height:52px; margin:-26px 0 0 -26px;
+    border-radius:50%; background:rgba(239,231,214,.34); border:1.5px solid rgba(239,231,214,.5); }
+  #lookpad{ position:absolute; right:0; top:0; width:52%; height:100%; pointer-events:auto; touch-action:none; }
+  .tbtn{ position:absolute; pointer-events:auto; border-radius:50%; border:1.5px solid rgba(239,231,214,.24);
+    background:rgba(20,19,15,.34); color:#efe7d6; font-size:12px; font-weight:700;
+    display:flex; align-items:center; justify-content:center; touch-action:none; }
+  .tbtn.on{ background:rgba(200,53,42,.55); border-color:rgba(200,53,42,.9); }
+  #bJump{ right:calc(20px + env(safe-area-inset-right)); bottom:calc(104px + env(safe-area-inset-bottom)); width:68px; height:68px; }
+  #bRun{ right:calc(96px + env(safe-area-inset-right)); bottom:calc(28px + env(safe-area-inset-bottom)); width:60px; height:60px; }
+  #bInfo{ right:calc(10px + env(safe-area-inset-right)); bottom:calc(186px + env(safe-area-inset-bottom));
+    width:40px; height:40px; font-size:15px; }
+
+  /* info / developer panel */
+  #info{ position:fixed; inset:0; z-index:70; display:none; align-items:center; justify-content:center;
+    background:rgba(8,8,6,.82); padding:20px; }
+  #info.on{ display:flex; }
+  #info .card{ width:min(92vw,420px); background:#17150f; border:1px solid #35302a; border-radius:16px;
+    padding:22px; text-align:center; }
+  #info h2{ margin:0 0 2px; font-size:22px; letter-spacing:.04em; }
+  #info .brand{ color:var(--red); font-weight:800; letter-spacing:.22em; font-size:12px; }
+  #info p{ color:#9a9384; font-size:13px; line-height:1.8; margin:10px 0; }
+  #info .wa{ display:inline-flex; align-items:center; gap:8px; background:#1f9d55; color:#fff;
+    text-decoration:none; font-weight:700; font-size:14px; padding:11px 20px; border-radius:11px; margin-top:6px; }
+  #info .close{ margin-top:14px; background:#26221c; color:#cfc8b8; border:0; border-radius:10px;
+    padding:10px 22px; font:inherit; font-size:13px; cursor:pointer; }
+  #info .stat{ display:flex; justify-content:space-between; font-size:12px; color:#7e786c;
+    border-top:1px solid #262220; padding-top:10px; margin-top:14px; }
+</style>
+</head>
+<body>
+<div id="app"><canvas id="c"></canvas></div>
+
+<div id="hud">
+  <div id="compass"><div class="strip" id="cstrip"></div><div class="mid"></div></div>
+  <div id="mapwrap"><canvas id="minimap" width="208" height="208"></canvas></div>
+  <div id="cross"></div>
+  <div id="coords">—</div>
+  <div id="fps"></div>
+  <div id="stick"><div class="knob" id="knob"></div></div>
+  <div id="lookpad"></div>
+  <div class="tbtn" id="bJump">قفز</div>
+  <div class="tbtn" id="bRun">جري</div>
+  <div class="tbtn" id="bInfo">i</div>
+</div>
+
+<div id="start" class="hidden">
+  <svg class="mark" width="0" height="0" style="position:absolute"></svg>
+  <h1>QAFR<span>100</span></h1>
+  <div class="sub">خريطة ١٠٠ × ١٠٠ متر</div>
+  <div class="facts"><b>١٢ خامة</b><b>٦ مباني</b><b>حاويات وكراتين</b><b>تشغيل من المتصفح</b></div>
+  <button class="btn" id="play">ابدأ</button>
+  <div class="keys">موبايل: عصا شمال + سحب يمين للنظر<br>كمبيوتر: WASD + الماوس + Shift + مسافة</div>
+</div>
+
+<div id="loader">
+  <svg class="mark" viewBox="0 0 100 100" aria-hidden="true">
+    <circle cx="50" cy="50" r="46" fill="none" stroke="#c8352a" stroke-width="3"/>
+    <path d="M50 18 L62 44 L50 82 L38 44 Z" fill="#efe7d6"/>
+    <path d="M50 18 L50 82" stroke="#14130f" stroke-width="2"/>
+  </svg>
+  <div class="bar"><i id="pbar"></i></div>
+  <div class="txt" id="ptxt">بتحميل الخامات…</div>
+</div>
+
+<div id="info">
+  <div class="card">
+    <div class="brand">7ADHM STUDIOS</div>
+    <h2>ادهم ياسر محمد</h2>
+    <p>خريطة QAFR 100 — ماب ١٠٠×١٠٠ متر بخاماتها كاملة، بتشتغل في المتصفح على الموبايل والكمبيوتر.</p>
+    <a class="wa" href="https://wa.me/201097399624" target="_blank" rel="noopener">واتساب 0109 739 9624</a>
+    <div class="stat"><span id="stDraw">—</span><span id="stTri">—</span></div>
+    <button class="close" id="infoClose">قفل</button>
+  </div>
+</div>
+
+<div id="err" style="position:fixed;left:0;bottom:0;z-index:999;font:11px monospace;color:#ff8080;background:rgba(0,0,0,.7);max-width:100%;white-space:pre-wrap"></div>
+<script>
+window.__errs=[];
+window.addEventListener('error',function(e){window.__errs.push(e.message+' @'+e.filename+':'+e.lineno);document.getElementById('err').textContent=window.__errs.join('\n');});
+window.addEventListener('unhandledrejection',function(e){window.__errs.push('promise: '+e.reason);document.getElementById('err').textContent=window.__errs.join('\n');});
+</script>
+<script src="three.min.js"></script>
+<script src="game.js"></script>
+</body>
+</html>
